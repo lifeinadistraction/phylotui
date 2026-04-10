@@ -2,6 +2,8 @@
 
 A TUI application to explore the tree of life, built with [Textual](https://textual.textualize.io/) and the [NCBI Datasets API](https://www.ncbi.nlm.nih.gov/datasets/docs/api-docs/).
 
+![PhyloTUI Screenshot](screenshot.svg)
+
 ## Features
 
 - **Search by name or TaxID**: Search for species using common names ("human", "e.coli", "mouse") or scientific names

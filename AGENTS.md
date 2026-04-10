@@ -7,6 +7,7 @@ PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Text
 ## Development Commands
 
 - Run the application: `uv run python ncbi_tree.py`
+- Run in browser: `uv run python serve.py` (requires `uv sync --extra web`)
 - Install dependencies: `uv sync`
 - Run tests: `uv run pytest tests/ -v`
 - Debug API responses: `uv run python debug_api.py`
@@ -17,6 +18,8 @@ PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Text
   - `WikipediaClient` - Fetches Wikipedia descriptions (async via threading)
   - `NCBITaxonomyClient` - NCBI Datasets API client
   - `NCBITaxonomyApp` - Textual TUI application
+- `serve.py` - Web server entry point (textual-serve)
+- `serve.toml` - Web server config
 - `debug_api.py` - Utility script for examining API responses
 - `tests/` - Test suite (34 tests, all passing)
 - `pyproject.toml` - Project configuration using uv
