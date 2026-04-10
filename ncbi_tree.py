@@ -147,6 +147,7 @@ class NCBITaxonomyApp(App):
     BINDINGS = [
         ("q", "quit", "Quit"),
         ("ctrl+l", "clear_search", "Clear Search"),
+        ("ctrl+r", "reset_tree", "Reset Tree"),
     ]
 
     def __init__(self):
@@ -154,7 +155,7 @@ class NCBITaxonomyApp(App):
         self.client = NCBITaxonomyClient()
         self.search_query = ""
         self.selected_taxon = None
-        self.current_results = None
+        self.loaded_species = []
 
     def compose(self) -> ComposeResult:
         """Create child widgets."""
@@ -213,24 +214,39 @@ class NCBITaxonomyApp(App):
                 self.update_status(f"No results found for: {taxon_query}")
                 return
 
-            self.current_results = result
             reports = result.get("reports", [])
 
-            self.update_tree(reports)
+            for report in reports:
+                tax = report.get("taxonomy", {})
+                tax_id = tax.get("tax_id")
+                if tax_id and not any(
+                    s.get("taxonomy", {}).get("tax_id") == tax_id
+                    for s in self.loaded_species
+                ):
+                    self.loaded_species.append(report)
+
+            self.add_species_to_tree(reports)
 
             if reports:
                 self.update_details(reports[0])
 
-            self.update_status(f"Loaded {len(reports)} result(s)")
+            self.update_status(f"Loaded {len(self.loaded_species)} species(s)")
 
         except Exception as e:
             self.update_status(f"Error: {str(e)}")
 
-    def update_tree(self, reports: List[Dict[str, Any]]) -> None:
-        """Update the tree with taxonomy data showing lineage hierarchy."""
+    def action_reset_tree(self) -> None:
+        """Reset the tree to initial state."""
+        self.loaded_species = []
         tree = self.query_one("#results-tree", Tree)
-
         tree.clear()
+        details = self.query_one("#details", Static)
+        details.update("Select a taxon to view details")
+        self.update_status("Tree cleared. Search to add species.")
+
+    def add_species_to_tree(self, reports: List[Dict[str, Any]]) -> None:
+        """Add species to the tree without clearing existing entries."""
+        tree = self.query_one("#results-tree", Tree)
 
         lineage_order = [
             "domain",

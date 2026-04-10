@@ -40,6 +40,9 @@ async def test_e_coli_tree_loads():
     """Test that e.coli search loads tree with proper hierarchy."""
     app = NCBITaxonomyApp()
     async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.pause()
+
         input_widget = app.query_one("#search-input")
         input_widget.focus()
         await pilot.pause()
@@ -55,8 +58,12 @@ async def test_e_coli_tree_loads():
         tree = app.query_one("#results-tree")
         root_children = list(tree.root.children)
 
-        assert len(root_children) > 0
+        assert len(root_children) >= 2
 
-        first_node = root_children[0]
-        assert first_node.data is not None
-        assert first_node.data.get("tax_id") == 562
+        e_coli_found = False
+        for node in root_children:
+            if node.data and node.data.get("tax_id") == 562:
+                e_coli_found = True
+                break
+
+        assert e_coli_found, "E. coli (TaxID: 562) should be in the tree"
