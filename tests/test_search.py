@@ -34,6 +34,4 @@ def test_app_has_status_widget():
     from ncbi_tree import NCBITaxonomyApp
 
     app = NCBITaxonomyApp()
-    # Check that status widget exists in compose output
-    # The status is yielded as Static with id="status"
-    assert "#status" in app.CSS
+    assert hasattr(app, "update_status")

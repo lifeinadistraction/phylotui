@@ -9,7 +9,7 @@ import requests
 from typing import Dict, List, Optional, Any
 from textual.app import App, ComposeResult
 from textual.widgets import Header, Footer, Input, Static, Tree
-from textual.containers import Container, Horizontal
+from textual.containers import Container
 from textual import work
 
 
@@ -102,35 +102,16 @@ class NCBITaxonomyApp(App):
 
     CSS = """
     Screen {
-        layout: grid;
-        grid-size: 2 2;
-        grid-rows: auto 1fr 1;
-        grid-columns: 1fr 30%;
-    }
-
-    #header {
-        column-span: 2;
+        layout: vertical;
     }
 
     #search-container {
+        height: auto;
         padding: 0 1;
-        height: 3;
     }
 
     #tree-container {
-        padding: 0 1;
-    }
-
-    #details-container {
-        padding: 1;
-        border-left: solid $primary;
-        background: $surface;
-    }
-
-    #status {
-        column-span: 2;
-        dock: bottom;
-        height: 1;
+        height: 100%;
         padding: 0 1;
     }
 
@@ -140,19 +121,6 @@ class NCBITaxonomyApp(App):
 
     #results-tree {
         height: 100%;
-    }
-
-    #details {
-        height: 100%;
-        overflow-y: auto;
-    }
-
-    .detail-label {
-        color: $text-muted;
-    }
-
-    .detail-value {
-        color: $text;
     }
     """
 
@@ -183,20 +151,16 @@ class NCBITaxonomyApp(App):
 
     def compose(self) -> ComposeResult:
         """Create child widgets."""
-        yield Header(id="header")
+        yield Header()
 
         with Container(id="search-container"):
             yield Input(
                 placeholder="Search species (e.g., human, mouse, e.coli)...",
                 id="search-input",
             )
-            yield Static("[Ctrl+L] Clear  [Ctrl+R] Reset", id="shortcuts")
 
         with Container(id="tree-container"):
             yield Tree("Tree of Life", id="results-tree")
-
-        with Container(id="details-container"):
-            yield Static("Select a node for details", id="details")
 
         yield Static("Ready", id="status")
 
@@ -217,13 +181,6 @@ class NCBITaxonomyApp(App):
         query = event.value.strip()
         if query:
             self.load_taxon(query)
-
-    def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
-        """Handle tree node selection."""
-        node = event.node
-        if node.data:
-            self.selected_node = node.data
-            self.show_node_details(node.data)
 
     def action_clear_search(self) -> None:
         """Clear the search input."""
@@ -260,13 +217,13 @@ class NCBITaxonomyApp(App):
             self.build_unified_tree()
             self.expand_all_nodes()
 
-            if reports:
-                self.update_details(reports[0])
-
             species_count = len(self.loaded_species)
-            self.update_status(
-                f"Loaded {species_count} species ({', '.join(self.get_species_names()[:3])}{'...' if species_count > 3 else ''})"
-            )
+            species_names = self.get_species_names()
+            if species_count <= 3:
+                name_str = species_names[0] if species_names else ""
+            else:
+                name_str = f"{species_names[0]}, {species_names[1]}..."
+            self.update_status(f"Loaded {species_count} species: {name_str}")
 
         except Exception as e:
             self.update_status(f"Error: {str(e)}")
@@ -287,8 +244,6 @@ class NCBITaxonomyApp(App):
         self.selected_node = None
         tree = self.query_one("#results-tree", Tree)
         tree.clear()
-        details = self.query_one("#details", Static)
-        details.update("Select a node for details")
         self.update_status("Tree cleared. Search to add species.")
 
     def expand_all_nodes(self) -> None:
@@ -356,7 +311,7 @@ class NCBITaxonomyApp(App):
                     parent_node = self.tree_nodes[node_key]
                 else:
                     if is_species:
-                        label = f"● {name}"
+                        label = f"[bold green]●[/bold green] {name}"
                     else:
                         label = f"○ {name}"
 
@@ -372,82 +327,6 @@ class NCBITaxonomyApp(App):
                     )
                     self.tree_nodes[node_key] = new_node
                     parent_node = new_node
-
-    def show_node_details(self, node_data: Dict[str, Any]) -> None:
-        """Show details for the selected node."""
-        details = self.query_one("#details", Static)
-
-        name = node_data.get("name", "Unknown")
-        tax_id = node_data.get("tax_id", "N/A")
-        rank = node_data.get("rank", "N/A")
-        report = node_data.get("report")
-
-        if report:
-            tax = report.get("taxonomy", {})
-            common_name = tax.get("curator_common_name", "N/A")
-            authority = tax.get("current_scientific_name", {}).get("authority", "")
-
-            classification = tax.get("classification", {})
-            lineage_parts = []
-            for rank_name in self.LINEAGE_ORDER:
-                if rank_name in classification:
-                    lineage_parts.append(classification[rank_name].get("name", ""))
-
-            lineage_str = " → ".join(lineage_parts) if lineage_parts else "N/A"
-
-            details_text = f"""[b]{name}[/b]
-[dim]{authority}[/dim]
-
-[yellow]TaxID:[/yellow] {tax_id}
-[yellow]Rank:[/yellow] {rank.upper()}
-[yellow]Common:[/yellow] {common_name}
-
-[yellow]Lineage:[/yellow]
-[dim]{lineage_str}[/dim]"""
-        else:
-            details_text = f"""[b]{name}[/b]
-
-[yellow]TaxID:[/yellow] {tax_id}
-[yellow]Rank:[/yellow] {rank.upper()}
-
-[dim]No additional details available[/dim]"""
-
-        details.update(details_text)
-
-    def update_details(self, report: Dict[str, Any]) -> None:
-        """Update the details panel with species information."""
-        details = self.query_one("#details", Static)
-
-        if "taxonomy" not in report:
-            details.update("No details available")
-            return
-
-        tax = report["taxonomy"]
-        name = tax.get("current_scientific_name", {}).get("name", "N/A")
-        authority = tax.get("current_scientific_name", {}).get("authority", "")
-        tax_id = tax.get("tax_id", "N/A")
-        rank = tax.get("rank", "N/A")
-        common_name = tax.get("curator_common_name", "N/A")
-
-        classification = tax.get("classification", {})
-        lineage_parts = []
-        for rank_name in self.LINEAGE_ORDER:
-            if rank_name in classification:
-                lineage_parts.append(classification[rank_name].get("name", ""))
-
-        lineage_str = " → ".join(lineage_parts) if lineage_parts else "N/A"
-
-        details_text = f"""[b]{name}[/b]
-[dim]{authority}[/dim]
-
-[yellow]TaxID:[/yellow] {tax_id}
-[yellow]Rank:[/yellow] {rank.upper()}
-[yellow]Common:[/yellow] {common_name}
-
-[yellow]Lineage:[/yellow]
-[dim]{lineage_str}[/dim]"""
-
-        details.update(details_text)
 
     def update_status(self, message: str) -> None:
         """Update the status bar message."""
