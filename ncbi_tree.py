@@ -150,12 +150,24 @@ class NCBITaxonomyApp(App):
         ("ctrl+r", "reset_tree", "Reset Tree"),
     ]
 
+    LINEAGE_ORDER = [
+        "domain",
+        "kingdom",
+        "phylum",
+        "class",
+        "order",
+        "family",
+        "genus",
+        "species",
+    ]
+
     def __init__(self):
         super().__init__()
         self.client = NCBITaxonomyClient()
         self.search_query = ""
         self.selected_taxon = None
         self.loaded_species = []
+        self.tree_nodes = {}
 
     def compose(self) -> ComposeResult:
         """Create child widgets."""
@@ -225,7 +237,7 @@ class NCBITaxonomyApp(App):
                 ):
                     self.loaded_species.append(report)
 
-            self.add_species_to_tree(reports)
+            self.build_unified_tree()
 
             if reports:
                 self.update_details(reports[0])
@@ -238,55 +250,85 @@ class NCBITaxonomyApp(App):
     def action_reset_tree(self) -> None:
         """Reset the tree to initial state."""
         self.loaded_species = []
+        self.tree_nodes = {}
         tree = self.query_one("#results-tree", Tree)
         tree.clear()
         details = self.query_one("#details", Static)
         details.update("Select a taxon to view details")
         self.update_status("Tree cleared. Search to add species.")
 
-    def add_species_to_tree(self, reports: List[Dict[str, Any]]) -> None:
-        """Add species to the tree without clearing existing entries."""
+    def build_unified_tree(self) -> None:
+        """Build a unified tree showing shared ancestry."""
         tree = self.query_one("#results-tree", Tree)
+        tree.clear()
+        self.tree_nodes = {}
 
-        lineage_order = [
-            "domain",
-            "kingdom",
-            "phylum",
-            "class",
-            "order",
-            "family",
-            "genus",
-            "species",
-        ]
-
-        for report in reports:
-            if "taxonomy" not in report:
-                continue
-
-            tax = report["taxonomy"]
-            name = tax.get("current_scientific_name", {}).get("name", "Unknown")
-            tax_id = tax.get("tax_id", "N/A")
-            rank = tax.get("rank", "N/A")
-
-            root = tree.root
-            species_node = root.add(
-                f"{name} [{rank.upper()}] (TaxID: {tax_id})",
-                data={"tax_id": tax_id, "report": report},
-            )
-
+        all_lineage_data = []
+        for species in self.loaded_species:
+            tax = species.get("taxonomy", {})
             classification = tax.get("classification", {})
+            species_name = tax.get("current_scientific_name", {}).get("name", "Unknown")
+            species_tax_id = tax.get("tax_id")
+            species_rank = tax.get("rank", "SPECIES")
 
-            for rank_name in lineage_order:
-                if rank_name in classification and rank_name != "species":
+            lineage_data = []
+            for rank_name in self.LINEAGE_ORDER:
+                if rank_name in classification:
                     cls = classification[rank_name]
-                    cls_name = cls.get("name", "Unknown")
-                    cls_id = cls.get("id", "N/A")
-                    species_node.add(
-                        f"{cls_name} [{rank_name.upper()}] (TaxID: {cls_id})",
-                        data={"tax_id": cls_id, "report": report},
+                    lineage_data.append(
+                        {
+                            "rank": rank_name,
+                            "name": cls.get("name"),
+                            "tax_id": cls.get("id"),
+                        }
                     )
 
-            species_node.expand()
+            lineage_data.append(
+                {
+                    "rank": "species",
+                    "name": species_name,
+                    "tax_id": species_tax_id,
+                    "is_species": True,
+                }
+            )
+            all_lineage_data.append(lineage_data)
+
+        if not all_lineage_data:
+            return
+
+        root_node = tree.root
+        root_node.expand()
+
+        for lineage in all_lineage_data:
+            parent_node = root_node
+            parent_key = "root"
+
+            for i, level in enumerate(lineage):
+                tax_id = level["tax_id"]
+                name = level["name"]
+                rank = level["rank"]
+                is_species = level.get("is_species", False)
+
+                node_key = str(tax_id)
+                label = f"{name}" + (
+                    f" [{rank.upper()}] (TaxID: {tax_id})"
+                    if not is_species
+                    else f" [{rank.upper()}] (TaxID: {tax_id})"
+                )
+
+                if node_key in self.tree_nodes:
+                    parent_node = self.tree_nodes[node_key]
+                    parent_key = node_key
+                else:
+                    new_node = parent_node.add(
+                        label,
+                        data={"tax_id": tax_id, "rank": rank, "is_species": is_species},
+                    )
+                    self.tree_nodes[node_key] = new_node
+                    parent_node = new_node
+                    parent_key = node_key
+
+            parent_node.expand()
 
     def update_details(self, report: Dict[str, Any]) -> None:
         """Update the details panel with taxon information."""
@@ -306,17 +348,7 @@ class NCBITaxonomyApp(App):
 
         classification = tax.get("classification", {})
         lineage_parts = []
-        lineage_order = [
-            "domain",
-            "kingdom",
-            "phylum",
-            "class",
-            "order",
-            "family",
-            "genus",
-            "species",
-        ]
-        for rank_name in lineage_order:
+        for rank_name in self.LINEAGE_ORDER:
             if rank_name in classification:
                 lineage_parts.append(classification[rank_name].get("name", ""))
 
