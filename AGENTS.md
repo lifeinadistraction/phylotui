@@ -17,11 +17,13 @@ PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Text
 - `ncbi_tree.py` - Main TUI application
   - `WikipediaClient` - Fetches Wikipedia descriptions (async via threading)
   - `NCBITaxonomyClient` - NCBI Datasets API client
+  - `NCBISearchClient` - NCBI ESearch API client for search disambiguation
+  - `TaxonomyMatch` - Dataclass for search results
   - `NCBITaxonomyApp` - Textual TUI application
 - `serve.py` - Web server entry point (textual-serve)
 - `serve.toml` - Web server config
 - `debug_api.py` - Utility script for examining API responses
-- `tests/` - Test suite (34 tests, all passing)
+- `tests/` - Test suite (40 tests, all passing)
 - `pyproject.toml` - Project configuration using uv
 
 ## Key Implementation Details
@@ -59,14 +61,23 @@ PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Text
 - Tree (65%) | Details (35%)
 - Tree nodes auto-expand on load
 
+### Search Disambiguation
+- COMMON_NAME_MAP provides instant resolution for known names (e.g., "human" → "Homo sapiens")
+- NCBISearchClient uses NCBI ESearch + ESummary for other queries
+- When multiple matches found, user can type a number (1-9) to select
+- Uses threading + call_next() for non-blocking async fetching
+
 ## Important Notes
 
 ### API Endpoints Used
 - `POST /taxonomy/dataset_report` - Get taxonomy data with lineage
+- `GET esearch.fcgi?db=taxonomy` - Search taxonomy (NCBI Entrez)
+- `GET esummary.fcgi?db=taxonomy` - Get taxonomy summaries
 - Wikipedia REST API `/page/summary/{title}`
 
 ### Rate Limits
-- NCBI API: Rate limits visible in response headers (`X-RateLimit-Limit`)
+- NCBI Datasets API: Rate limits visible in response headers (`X-RateLimit-Limit`)
+- NCBI ESearch: Standard Entrez rate limits (3 req/sec without API key)
 - Wikipedia API: Requires User-Agent header
 
 ### LINEAGE_ORDER

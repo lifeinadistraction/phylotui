@@ -6,9 +6,10 @@ A Textual TUI application to display taxonomic information from NCBI.
 """
 
 import requests
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 from textual.app import App, ComposeResult
-from textual.widgets import Header, Footer, Input, Static, Tree
+from textual.widgets import Header, Footer, Input, Static, Tree, ListView, ListItem
 from textual.containers import Container
 from textual import work
 
@@ -62,6 +63,106 @@ class WikipediaClient:
             return None, False
         except requests.exceptions.RequestException:
             return None, False
+
+
+@dataclass
+class TaxonomyMatch:
+    """Represents a taxonomy search match."""
+
+    tax_id: int
+    scientific_name: str
+    common_name: str
+    rank: str
+    division: str
+
+    @property
+    def display_name(self) -> str:
+        """Return display name with common name if available."""
+        if self.common_name:
+            return f"{self.scientific_name} ({self.common_name})"
+        return self.scientific_name
+
+
+class NCBISearchClient:
+    """Client for searching NCBI taxonomy using ESearch + ESummary."""
+
+    ESEARCH_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+    ESUMMARY_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+
+    def __init__(self):
+        self.session = requests.Session()
+        self.session.headers.update(
+            {
+                "User-Agent": "PhyloTUI/1.0 (Python Textual App; https://github.com/lifeinadistraction/phylotui)"
+            }
+        )
+
+    def search(self, query: str, max_results: int = 10) -> List[TaxonomyMatch]:
+        """Search NCBI taxonomy by name.
+
+        Args:
+            query: Search term (common or scientific name)
+            max_results: Maximum number of results to return
+
+        Returns:
+            List of TaxonomyMatch objects
+        """
+        if not query or len(query) < 2:
+            return []
+
+        params = {
+            "db": "taxonomy",
+            "term": query,
+            "retmode": "json",
+            "retmax": max_results,
+        }
+
+        try:
+            response = self.session.get(self.ESEARCH_URL, params=params, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+
+            id_list = data.get("esearchresult", {}).get("idlist", [])
+            if not id_list:
+                return []
+
+            return self._get_summaries(id_list)
+        except requests.exceptions.RequestException:
+            return []
+
+    def _get_summaries(self, tax_ids: List[str]) -> List[TaxonomyMatch]:
+        """Get taxonomy summaries for a list of tax IDs."""
+        if not tax_ids:
+            return []
+
+        params = {
+            "db": "taxonomy",
+            "id": ",".join(tax_ids),
+            "retmode": "json",
+        }
+
+        try:
+            response = self.session.get(self.ESUMMARY_URL, params=params, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+
+            result = data.get("result", {})
+            matches = []
+
+            for uid in result.get("uids", []):
+                taxon = result.get(uid, {})
+                match = TaxonomyMatch(
+                    tax_id=taxon.get("taxid", 0),
+                    scientific_name=taxon.get("scientificname", ""),
+                    common_name=taxon.get("commonname", ""),
+                    rank=taxon.get("rank", ""),
+                    division=taxon.get("division", ""),
+                )
+                matches.append(match)
+
+            return matches
+        except requests.exceptions.RequestException:
+            return []
 
 
 class NCBITaxonomyClient:
@@ -176,6 +277,26 @@ class NCBITaxonomyApp(App):
         height: 100%;
         overflow-y: auto;
     }
+
+    #search-results {
+        width: 60%;
+        height: auto;
+        max-height: 50vh;
+        background: $surface;
+        border: solid $primary;
+        border-top: none;
+        padding: 1;
+        display: none;
+    }
+
+    #search-results.visible {
+        display: block;
+    }
+
+    #search-results-list {
+        height: auto;
+        max-height: 35vh;
+    }
     """
 
     BINDINGS = [
@@ -198,12 +319,15 @@ class NCBITaxonomyApp(App):
     def __init__(self):
         super().__init__()
         self.client = NCBITaxonomyClient()
+        self.search_client = NCBISearchClient()
         self.wikipedia_client = WikipediaClient()
         self.search_query = ""
         self.selected_node = None
         self.loaded_species = []
         self.tree_nodes = {}
         self.pending_description = None
+        self.search_matches: List[TaxonomyMatch] = []
+        self.awaiting_selection = False
 
     def compose(self) -> ComposeResult:
         """Create child widgets."""
@@ -214,6 +338,12 @@ class NCBITaxonomyApp(App):
                 placeholder="Search species (e.g., human, mouse, e.coli)...",
                 id="search-input",
             )
+
+        yield Container(
+            ListView(id="search-results-list"),
+            Static("Select a match:", id="search-results-label"),
+            id="search-results",
+        )
 
         with Container(id="tree-container"):
             yield Tree("Tree of Life", id="results-tree")
@@ -238,8 +368,111 @@ class NCBITaxonomyApp(App):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle search submission."""
         query = event.value.strip()
-        if query:
-            self.load_taxon(query)
+        if not query:
+            return
+
+        resolved = self.client.resolve_common_name(query)
+        if resolved != query:
+            self.load_taxon(resolved)
+            return
+
+        self.update_status(f"Searching for '{query}'...")
+        self.search_taxonomy(query)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """Handle input changes - cancel any pending search."""
+        pass
+
+    def search_taxonomy(self, query: str) -> None:
+        """Search NCBI taxonomy (runs in thread to avoid blocking)."""
+        import threading
+
+        def fetch():
+            matches = self.search_client.search(query)
+            self.call_next(self.on_search_results, query, matches)
+
+        thread = threading.Thread(target=fetch, daemon=True)
+        thread.start()
+
+    def on_search_results(self, query: str, matches: List[TaxonomyMatch]) -> None:
+        """Handle search results."""
+        input_widget = self.query_one("#search-input", Input)
+        if input_widget.value.strip() != query:
+            return
+
+        self.search_matches = matches
+
+        if not matches:
+            self.update_status(f"No results found for: '{query}'")
+            return
+
+        if len(matches) == 1:
+            self.select_match(matches[0])
+        else:
+            self.show_selection_modal(matches)
+
+    def show_selection_modal(self, matches: List[TaxonomyMatch]) -> None:
+        """Show modal for user to select from multiple matches."""
+        self.update_status(f"Found {len(matches)} matches. Select one:")
+
+        container = self.query_one("#search-results")
+        container.remove_class("hidden")
+        container.add_class("visible")
+
+        label = self.query_one("#search-results-label", Static)
+        label.update(f"[b]Select a match for your search ({len(matches)} found):[/b]")
+
+        list_view = self.query_one("#search-results-list", ListView)
+        list_view.clear()
+
+        for i, match in enumerate(matches):
+            common = f" ({match.common_name})" if match.common_name else ""
+            rank = f"[dim][{match.rank}][/dim]" if match.rank else ""
+            label = f"{match.scientific_name}{common} {rank}"
+            list_view.append(ListItem(Static(label), id=f"match-{i}"))
+
+        list_view.focus()
+        self.awaiting_selection = True
+
+    def on_key(self, event) -> None:
+        """Handle key events for selection."""
+        if not self.awaiting_selection:
+            return
+
+        if event.key == "escape":
+            self.hide_selection_modal()
+        elif event.key.isdigit():
+            idx = int(event.key) - 1
+            if 0 <= idx < len(self.search_matches):
+                self.select_match(self.search_matches[idx])
+
+    def on_list_view_selected(self, event) -> None:
+        """Handle ListView selection."""
+        if not self.awaiting_selection:
+            return
+        if hasattr(event, "item") and event.item.id:
+            idx = int(event.item.id.replace("match-", ""))
+            if 0 <= idx < len(self.search_matches):
+                self.select_match(self.search_matches[idx])
+
+    def hide_selection_modal(self) -> None:
+        """Hide the selection modal."""
+        self.awaiting_selection = False
+        container = self.query_one("#search-results")
+        container.remove_class("visible")
+        container.add_class("hidden")
+        list_view = self.query_one("#search-results-list", ListView)
+        list_view.clear()
+        self.update_status("Ready")
+
+    def select_match(self, match: TaxonomyMatch) -> None:
+        """Select a taxonomy match and load it."""
+        self.hide_selection_modal()
+        input_widget = self.query_one("#search-input", Input)
+        input_widget.value = ""
+
+        self.update_status(f"Loading {match.display_name}...")
+        self.load_taxon(str(match.tax_id))
 
     def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         """Handle tree node selection."""
@@ -253,6 +486,14 @@ class NCBITaxonomyApp(App):
         """Clear the search input."""
         search_input = self.query_one("#search-input", Input)
         search_input.value = ""
+        self.search_matches = []
+        self.awaiting_selection = False
+        try:
+            container = self.query_one("#search-results")
+            container.remove_class("visible")
+            container.add_class("hidden")
+        except Exception:
+            pass
 
     @work(exclusive=True)
     async def load_taxon(self, taxon_query: str) -> None:
