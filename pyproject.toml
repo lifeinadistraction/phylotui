@@ -1,7 +1,7 @@
 [project]
 name = "taxo-opencode"
 version = "0.1.0"
-description = "Add your description here"
+description = "A TUI application to explore the tree of life using NCBI taxonomy data"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [

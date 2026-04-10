@@ -1,38 +1,110 @@
 # NCBI Tree of Life Agent Guidelines
 
+## Project Overview
+
+This is a TUI-based NCBI Tree of Life application using Python with the Textual library. It allows users to search for species by name or TaxID and displays taxonomic information in a unified tree view showing shared ancestry.
+
 ## Development Commands
 
-- Run the application: `python3 ncbi_tree.py`
-- Install dependencies: `uv sync` (or `uv add requests textual`)
-- Run tests: `.venv/bin/python -m pytest tests/ -v`
-- Debug API responses: `python3 debug_api.py`
+- Run the application: `uv run python ncbi_tree.py`
+- Install dependencies: `uv sync`
+- Run tests: `uv run pytest tests/ -v`
+- Debug API responses: `uv run python debug_api.py`
 
 ## Project Structure
 
-- `ncbi_tree.py`: Main TUI application for exploring NCBI taxonomy data (Textual-based)
-- `debug_api.py`: Utility script for examining API responses
-- `tests/`: Test suite with API client and TUI app tests
+- `ncbi_tree.py` - Main TUI application
+  - `WikipediaClient` - Fetches Wikipedia descriptions (async via threading)
+  - `NCBITaxonomyClient` - NCBI Datasets API client
+  - `NCBITaxonomyApp` - Textual TUI application
+- `debug_api.py` - Utility script for examining API responses
+- `tests/` - Test suite (34 tests, all passing)
+- `pyproject.toml` - Project configuration using uv
+
+## Key Implementation Details
+
+### Tree Visualization
+- Unified tree: shared ancestors appear once, species are leaves
+- `build_unified_tree()` creates tree from loaded species
+- Species nodes are marked with `[bold green]●[/bold green]`
+- Internal nodes are marked with `○`
+
+### Node Data Structure
+```python
+{
+    "tax_id": int,
+    "rank": str,  # "species", "genus", "family", etc.
+    "is_species": bool,  # True only for species nodes
+    "report": dict | None,  # Full NCBI report for species nodes
+    "name": str,  # Scientific name
+}
+```
+
+### Wikipedia Integration
+- Uses scientific name for Wikipedia lookup
+- Fetches asynchronously in background thread to avoid blocking
+- Returns "Wikipedia page not found" for missing pages
+- Uses `call_next()` to safely update UI from worker thread
+
+### Detail Panel
+- Shows TaxID, Rank, Common name, Lineage for species nodes
+- Shows TaxID and Rank for non-species nodes
+- Wikipedia description appended below details
+
+### Grid Layout
+- `grid-size: 2 3` with `grid-columns: 1fr 35%`
+- Tree (65%) | Details (35%)
+- Tree nodes auto-expand on load
 
 ## Important Notes
 
-- The application uses the NCBI Datasets v2 REST API
-- No API key is required for basic taxonomy queries
-- Rate limits apply (visible in API response headers: X-RateLimit-Limit)
-- Primary API endpoints:
-  - `/taxonomy` - Get taxonomy metadata
-  - `/taxonomy/dataset_report` - Get taxonomy data report
-  - `/taxonomy/taxon/{tax_id}/related_ids` - Get child/parent nodes
-  - `/taxonomy/filtered_subtree` - Get filtered taxonomic subtree
+### API Endpoints Used
+- `POST /taxonomy/dataset_report` - Get taxonomy data with lineage
+- Wikipedia REST API `/page/summary/{title}`
+
+### Rate Limits
+- NCBI API: Rate limits visible in response headers (`X-RateLimit-Limit`)
+- Wikipedia API: Requires User-Agent header
+
+### LINEAGE_ORDER
+```python
+["domain", "kingdom", "phylum", "class", "order", "family", "genus", "species"]
+```
+
+### Common Name Resolution
+Maps common names to scientific names:
+- "human" → "Homo sapiens"
+- "e.coli" / "ecoli" → "Escherichia coli"
+- "mouse" → "Mus musculus"
+- etc.
 
 ## Testing Approach
 
 - Tests use pytest with pytest-asyncio
+- BDD-style test names and descriptions
 - API client tests mock network calls or use real API
-- TUI app tests check for widget presence and CSS structure
+- TUI app tests use `app.run_test()` with Textual's pilot
 
 ## Dependencies
 
 - `textual>=8.2.3` - TUI framework
-- `requests` - HTTP client for NCBI API
-- `pytest`, `pytest-asyncio` - Testing framework
-- `httpx` - Async HTTP client (for test mocking)
+- `requests>=2.33.1` - HTTP client for NCBI/Wikipedia APIs
+- `pytest>=9.0.3`, `pytest-asyncio>=1.3.0` - Testing framework
+- `httpx>=0.28.1` - Async HTTP client (for test mocking)
+- `textual-dev>=1.8.0` - Textual development tools
+
+## Common Tasks
+
+### Adding a new test
+1. Create or find test file in `tests/`
+2. Use BDD-style naming: `test_feature_scenario()`
+3. Run with `uv run pytest tests/test_file.py -v`
+
+### Debugging the TUI
+- Use `python3 debug_api.py` to inspect API responses
+- Add `await pilot.pause()` in tests for timing issues
+- Check `tree.root` and `node.data` for node structure
+
+### Handling API changes
+- NCBI API: Check `https://www.ncbi.nlm.nih.gov/datasets/docs/api-docs/`
+- Wikipedia API: Check `https://en.wikipedia.org/api/rest_v1/`
