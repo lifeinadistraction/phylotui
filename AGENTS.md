@@ -1,8 +1,8 @@
-# NCBI Tree of Life Agent Guidelines
+# PhyloTUI Agent Guidelines
 
 ## Project Overview
 
-This is a TUI-based NCBI Tree of Life application using Python with the Textual library. It allows users to search for species by name or TaxID and displays taxonomic information in a unified tree view showing shared ancestry.
+PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Textual library. It allows users to search for species by name or TaxID and displays taxonomic information in a unified tree view showing shared ancestry.
 
 ## Development Commands
 

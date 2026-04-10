@@ -1,4 +1,4 @@
-# NCBI Tree of Life
+# PhyloTUI
 
 A TUI application to explore the tree of life, built with [Textual](https://textual.textualize.io/) and the [NCBI Datasets API](https://www.ncbi.nlm.nih.gov/datasets/docs/api-docs/).
 
@@ -21,8 +21,8 @@ A TUI application to explore the tree of life, built with [Textual](https://text
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/taxo-opencode.git
-cd taxo-opencode
+git clone https://github.com/lifeinadistraction/phylotui
+cd phylotui
 
 # Install dependencies with uv
 uv sync
