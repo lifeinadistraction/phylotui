@@ -30,6 +30,34 @@ COMMON_NAME_MAP = {
 }
 
 
+class WikipediaClient:
+    """Client for fetching Wikipedia descriptions."""
+
+    BASE_URL = "https://en.wikipedia.org/api/rest_v1/page/summary"
+
+    def __init__(self):
+        self.session = requests.Session()
+        self.session.headers.update(
+            {
+                "Accept": "application/json",
+                "User-Agent": "NCBITreeOfLife/1.0 (Python Textual App; https://github.com/example)",
+            }
+        )
+
+    def get_description(self, species_name: str) -> Optional[str]:
+        """Get Wikipedia description for a species."""
+        try:
+            response = self.session.get(
+                f"{self.BASE_URL}/{species_name.replace(' ', '_')}"
+            )
+            if response.status_code == 200:
+                data = response.json()
+                return data.get("extract", "")
+            return None
+        except requests.exceptions.RequestException:
+            return None
+
+
 class NCBITaxonomyClient:
     """Client for interacting with NCBI Datasets Taxonomy API."""
 
@@ -164,10 +192,12 @@ class NCBITaxonomyApp(App):
     def __init__(self):
         super().__init__()
         self.client = NCBITaxonomyClient()
+        self.wikipedia_client = WikipediaClient()
         self.search_query = ""
         self.selected_node = None
         self.loaded_species = []
         self.tree_nodes = {}
+        self.pending_description = None
 
     def compose(self) -> ComposeResult:
         """Create child widgets."""
@@ -211,6 +241,8 @@ class NCBITaxonomyApp(App):
         if node.data:
             self.selected_node = node.data
             self.update_details_for_node(node.data)
+            if node.data.get("is_species", False):
+                self.fetch_wikipedia_description(node.data)
 
     def action_clear_search(self) -> None:
         """Clear the search input."""
@@ -300,6 +332,8 @@ class NCBITaxonomyApp(App):
 
             lineage_data = []
             for rank_name in self.LINEAGE_ORDER:
+                if rank_name == "species":
+                    continue
                 if rank_name in classification:
                     cls = classification[rank_name]
                     lineage_data.append(
@@ -409,6 +443,41 @@ class NCBITaxonomyApp(App):
             status.update(message)
         except Exception:
             pass
+
+    def fetch_wikipedia_description(self, node_data: Dict[str, Any]) -> None:
+        """Fetch Wikipedia description for a species (runs in thread to avoid blocking)."""
+        import threading
+
+        name = node_data.get("name", "")
+        if not name:
+            return
+
+        def fetch():
+            description = self.wikipedia_client.get_description(name)
+            self.call_next(self.on_wikipedia_fetched, node_data, description)
+
+        thread = threading.Thread(target=fetch, daemon=True)
+        thread.start()
+
+    def on_wikipedia_fetched(
+        self, node_data: Dict[str, Any], description: Optional[str]
+    ) -> None:
+        """Handle Wikipedia description fetch result."""
+        if self.selected_node != node_data:
+            return
+
+        if description:
+            self.append_wikipedia_to_details(description)
+
+    def append_wikipedia_to_details(self, description: str) -> None:
+        """Append Wikipedia description to details panel."""
+        details = self.query_one("#details", Static)
+        current_content = details.content
+
+        separator = "\n\n[yellow]─── Wikipedia ───[/yellow]\n"
+        description_formatted = f"[dim]{description}[/dim]"
+
+        details.update(current_content + separator + description_formatted)
 
 
 if __name__ == "__main__":
