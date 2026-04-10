@@ -44,18 +44,24 @@ class WikipediaClient:
             }
         )
 
-    def get_description(self, species_name: str) -> Optional[str]:
-        """Get Wikipedia description for a species."""
+    def get_description(self, scientific_name: str) -> tuple[Optional[str], bool]:
+        """Get Wikipedia description for a scientific name.
+
+        Returns:
+            Tuple of (description, found) where found indicates if page exists.
+        """
         try:
             response = self.session.get(
-                f"{self.BASE_URL}/{species_name.replace(' ', '_')}"
+                f"{self.BASE_URL}/{scientific_name.replace(' ', '_')}"
             )
             if response.status_code == 200:
                 data = response.json()
-                return data.get("extract", "")
-            return None
+                return data.get("extract", ""), True
+            elif response.status_code == 404:
+                return "Wikipedia page not found", False
+            return None, False
         except requests.exceptions.RequestException:
-            return None
+            return None, False
 
 
 class NCBITaxonomyClient:
@@ -241,8 +247,7 @@ class NCBITaxonomyApp(App):
         if node.data:
             self.selected_node = node.data
             self.update_details_for_node(node.data)
-            if node.data.get("is_species", False):
-                self.fetch_wikipedia_description(node.data)
+            self.fetch_wikipedia_description(node.data)
 
     def action_clear_search(self) -> None:
         """Clear the search input."""
@@ -445,7 +450,7 @@ class NCBITaxonomyApp(App):
             pass
 
     def fetch_wikipedia_description(self, node_data: Dict[str, Any]) -> None:
-        """Fetch Wikipedia description for a species (runs in thread to avoid blocking)."""
+        """Fetch Wikipedia description for a node (runs in thread to avoid blocking)."""
         import threading
 
         name = node_data.get("name", "")
@@ -453,29 +458,31 @@ class NCBITaxonomyApp(App):
             return
 
         def fetch():
-            description = self.wikipedia_client.get_description(name)
-            self.call_next(self.on_wikipedia_fetched, node_data, description)
+            description, found = self.wikipedia_client.get_description(name)
+            self.call_next(self.on_wikipedia_fetched, node_data, description, found)
 
         thread = threading.Thread(target=fetch, daemon=True)
         thread.start()
 
     def on_wikipedia_fetched(
-        self, node_data: Dict[str, Any], description: Optional[str]
+        self, node_data: Dict[str, Any], description: Optional[str], found: bool
     ) -> None:
         """Handle Wikipedia description fetch result."""
         if self.selected_node != node_data:
             return
 
-        if description:
-            self.append_wikipedia_to_details(description)
+        self.append_wikipedia_to_details(description, found)
 
-    def append_wikipedia_to_details(self, description: str) -> None:
+    def append_wikipedia_to_details(self, description: str, found: bool) -> None:
         """Append Wikipedia description to details panel."""
         details = self.query_one("#details", Static)
         current_content = details.content
 
         separator = "\n\n[yellow]─── Wikipedia ───[/yellow]\n"
-        description_formatted = f"[dim]{description}[/dim]"
+        if found:
+            description_formatted = f"[dim]{description}[/dim]"
+        else:
+            description_formatted = f"[dim italic]{description}[/dim]"
 
         details.update(current_content + separator + description_formatted)
 

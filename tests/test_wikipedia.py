@@ -23,7 +23,8 @@ from ncbi_tree import NCBITaxonomyApp, WikipediaClient
 def test_wikipedia_client_can_fetch_description():
     """Test that Wikipedia client can fetch description for a species."""
     client = WikipediaClient()
-    description = client.get_description("Homo sapiens")
+    description, found = client.get_description("Homo sapiens")
+    assert found is True
     assert description is not None
     assert len(description) > 50
     assert "human" in description.lower()
@@ -32,8 +33,9 @@ def test_wikipedia_client_can_fetch_description():
 def test_wikipedia_client_handles_missing_article():
     """Test that Wikipedia client handles missing articles gracefully."""
     client = WikipediaClient()
-    description = client.get_description("NonExistentTaxonomicGroup12345")
-    assert description is None or description == ""
+    description, found = client.get_description("NonExistentTaxonomicGroup12345")
+    assert found is False
+    assert "not found" in description.lower()
 
 
 @pytest.mark.asyncio
