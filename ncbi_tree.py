@@ -8,9 +8,26 @@ A Textual TUI application to display taxonomic information from NCBI.
 import requests
 from typing import Dict, List, Optional, Any
 from textual.app import App, ComposeResult
-from textual.widgets import Header, Footer, Input, Static, DataTable
+from textual.widgets import Header, Footer, Input, Static, Tree
 from textual.containers import Container
 from textual import work
+
+
+COMMON_NAME_MAP = {
+    "e.coli": "Escherichia coli",
+    "e coli": "Escherichia coli",
+    "ecoli": "Escherichia coli",
+    "human": "Homo sapiens",
+    "dog": "Canis lupus familiaris",
+    "cat": "Felis catus",
+    "mouse": "Mus musculus",
+    "rat": "Rattus norvegicus",
+    "fruit fly": "Drosophila melanogaster",
+    "fly": "Drosophila melanogaster",
+    "zebrafish": "Danio rerio",
+    "yeast": "Saccharomyces cerevisiae",
+    "bread mold": "Neurospora crassa",
+}
 
 
 class NCBITaxonomyClient:
@@ -22,6 +39,11 @@ class NCBITaxonomyClient:
         self.session.headers.update(
             {"Accept": "application/json", "Content-Type": "application/json"}
         )
+
+    def resolve_common_name(self, query: str) -> str:
+        """Resolve common names to scientific names."""
+        query_lower = query.lower().strip()
+        return COMMON_NAME_MAP.get(query_lower, query)
 
     def get_taxonomy_metadata(self, taxons: List[str]) -> Dict[str, Any]:
         """Get taxonomy metadata for given taxon IDs or names."""
@@ -38,7 +60,8 @@ class NCBITaxonomyClient:
     def get_taxonomy_data_report(self, taxons: List[str]) -> Dict[str, Any]:
         """Get taxonomy data report for given taxon IDs or names."""
         endpoint = f"{self.base_url}/taxonomy/dataset_report"
-        payload = {"taxons": taxons}
+        resolved_taxons = [self.resolve_common_name(t) for t in taxons]
+        payload = {"taxons": resolved_taxons}
 
         try:
             response = self.session.post(endpoint, json=payload)
@@ -90,7 +113,7 @@ class NCBITaxonomyApp(App):
         border-bottom: solid $primary;
     }
 
-    #results-container {
+    #tree-container {
         height: 100%;
         border-right: solid $primary;
     }
@@ -111,7 +134,7 @@ class NCBITaxonomyApp(App):
         margin-bottom: 1;
     }
 
-    DataTable {
+    #results-tree {
         height: 100%;
     }
 
@@ -143,8 +166,8 @@ class NCBITaxonomyApp(App):
                 id="search-input",
             )
 
-        with Container(id="results-container"):
-            yield DataTable(id="results-table")
+        with Container(id="tree-container"):
+            yield Tree("Taxonomy", id="results-tree")
 
         with Container(id="details-container"):
             yield Static("Select a taxon to view details", id="details")
@@ -158,11 +181,9 @@ class NCBITaxonomyApp(App):
         self.title = "NCBI Tree of Life Explorer"
         self.sub_title = "Search and explore taxonomic data"
 
-        # Focus search input
         search_input = self.query_one("#search-input", Input)
         search_input.focus()
 
-        # Load default taxon (Homo sapiens)
         self.load_taxon("9606")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -180,93 +201,123 @@ class NCBITaxonomyApp(App):
     async def load_taxon(self, taxon_query: str) -> None:
         """Load taxonomy data for the given query."""
         try:
-            self.call_next(self.update_status, f"Loading {taxon_query}...")
+            self.update_status(f"Loading {taxon_query}...")
 
-            metadata = self.client.get_taxonomy_metadata([taxon_query])
+            resolved_query = self.client.resolve_common_name(taxon_query)
+            if resolved_query != taxon_query:
+                self.update_status(f"Resolved '{taxon_query}' to '{resolved_query}'...")
 
-            if not metadata or "taxonomy_nodes" not in metadata:
-                self.call_next(
-                    self.update_status, f"No results found for: {taxon_query}"
-                )
+            result = self.client.get_taxonomy_data_report([resolved_query])
+
+            if not result or "reports" not in result or not result["reports"]:
+                self.update_status(f"No results found for: {taxon_query}")
                 return
 
-            self.current_results = metadata
-            nodes = metadata.get("taxonomy_nodes", [])
+            self.current_results = result
+            reports = result.get("reports", [])
 
-            if nodes:
-                self.call_next(self.update_tree, nodes)
-                self.call_next(self.update_details, nodes[0])
+            self.update_tree(reports)
 
-                for node in nodes:
-                    if "taxonomy" in node:
-                        tax_id = node["taxonomy"].get("tax_id")
-                        if tax_id:
-                            self.load_children(tax_id)
+            if reports:
+                self.update_details(reports[0])
 
-            self.call_next(self.update_status, f"Loaded {len(nodes)} result(s)")
+            self.update_status(f"Loaded {len(reports)} result(s)")
 
         except Exception as e:
-            self.call_next(self.update_status, f"Error: {str(e)}")
+            self.update_status(f"Error: {str(e)}")
 
-    def update_tree(self, nodes: List[Dict[str, Any]]) -> None:
-        """Update the results table with taxonomy nodes."""
-        table = self.query_one("#results-table", DataTable)
+    def update_tree(self, reports: List[Dict[str, Any]]) -> None:
+        """Update the tree with taxonomy data showing lineage hierarchy."""
+        tree = self.query_one("#results-tree", Tree)
 
-        # Clear existing rows
-        table.clear()
+        tree.clear()
 
-        # Set up columns if not already done
-        if not table.columns:
-            table.add_columns("Scientific Name", "Rank", "TaxID", "Children")
+        lineage_order = [
+            "domain",
+            "kingdom",
+            "phylum",
+            "class",
+            "order",
+            "family",
+            "genus",
+            "species",
+        ]
 
-        if not nodes:
-            return
+        for report in reports:
+            if "taxonomy" not in report:
+                continue
 
-        for node in nodes:
-            if "taxonomy" in node:
-                tax_info = node["taxonomy"]
-                name = tax_info.get("organism_name", "Unknown")
-                rank = tax_info.get("rank", "N/A")
-                tax_id = str(tax_info.get("tax_id", "N/A"))
-                children = tax_info.get("children", [])
-                children_count = len(children) if children else 0
+            tax = report["taxonomy"]
+            name = tax.get("current_scientific_name", {}).get("name", "Unknown")
+            tax_id = tax.get("tax_id", "N/A")
+            rank = tax.get("rank", "N/A")
 
-                table.add_row(name, rank, tax_id, str(children_count))
+            root = tree.root
+            species_node = root.add(
+                f"{name} [{rank.upper()}] (TaxID: {tax_id})",
+                data={"tax_id": tax_id, "report": report},
+            )
 
-    def load_children(self, tax_id: int) -> None:
-        """Load children for a given taxon."""
-        try:
-            related = self.client.get_related_ids(tax_id, include_lineage=False)
-            if related and "taxonomy_nodes" in related:
-                # Children loaded - can be used to populate tree
-                pass
-        except Exception:
-            pass
+            classification = tax.get("classification", {})
 
-    def update_details(self, node: Dict[str, Any]) -> None:
+            for rank_name in lineage_order:
+                if rank_name in classification and rank_name != "species":
+                    cls = classification[rank_name]
+                    cls_name = cls.get("name", "Unknown")
+                    cls_id = cls.get("id", "N/A")
+                    species_node.add(
+                        f"{cls_name} [{rank_name.upper()}] (TaxID: {cls_id})",
+                        data={"tax_id": cls_id, "report": report},
+                    )
+
+            species_node.expand()
+
+    def update_details(self, report: Dict[str, Any]) -> None:
         """Update the details panel with taxon information."""
         details = self.query_one("#details", Static)
 
-        if "taxonomy" not in node:
+        if "taxonomy" not in report:
             details.update("No details available")
             return
 
-        tax_info = node["taxonomy"]
-        tax_id = tax_info.get("tax_id", "N/A")
-        name = tax_info.get("organism_name", "N/A")
-        rank = tax_info.get("rank", "N/A")
-        parent_tax_id = tax_info.get("parent_tax_id", "N/A")
-        lineage = tax_info.get("lineage", [])
-        children = tax_info.get("children", [])
+        tax = report["taxonomy"]
+        tax_id = tax.get("tax_id", "N/A")
+        name = tax.get("current_scientific_name", {}).get("name", "N/A")
+        authority = tax.get("current_scientific_name", {}).get("authority", "N/A")
+        rank = tax.get("rank", "N/A")
+        common_name = tax.get("curator_common_name", "N/A")
+        group_name = tax.get("group_name", "N/A")
+
+        classification = tax.get("classification", {})
+        lineage_parts = []
+        lineage_order = [
+            "domain",
+            "kingdom",
+            "phylum",
+            "class",
+            "order",
+            "family",
+            "genus",
+            "species",
+        ]
+        for rank_name in lineage_order:
+            if rank_name in classification:
+                lineage_parts.append(classification[rank_name].get("name", ""))
+
+        lineage_str = " > ".join(lineage_parts) if lineage_parts else "N/A"
 
         details_text = f"""[b]TaxID:[/b] {tax_id}
 [b]Scientific Name:[/b] {name}
+[b]Authority:[/b] {authority}
 [b]Rank:[/b] {rank}
-[b]Parent TaxID:[/b] {parent_tax_id}
-[b]Lineage Length:[/b] {len(lineage)} taxa
-[b]Immediate Children:[/b] {len(children)} taxa
+[b]Common Name:[/b] {common_name}
+[b]Group:[/b] {group_name}
 
-[i]Use arrow keys to navigate, Enter to expand/collapse[/i]"""
+[b]Lineage:[/b]
+{lineage_str}
+
+[i]Use arrow keys to navigate[/i]
+[i]Enter/Space to expand/collapse[/i]"""
 
         details.update(details_text)
 

@@ -19,12 +19,11 @@ def test_app_has_search_input():
 
 
 def test_app_has_results_tree():
-    """Test that app has a results table widget."""
+    """Test that app has a results tree widget."""
     from ncbi_tree import NCBITaxonomyApp
 
     app = NCBITaxonomyApp()
-    # Widgets are created in compose(), check container exists in CSS
-    assert "#results-container" in app.CSS
+    assert "#tree-container" in app.CSS
 
 
 def test_app_initial_state():
