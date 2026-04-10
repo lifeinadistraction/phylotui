@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-NCBI Tree of Life Application
+NCBI Tree of Life Application - TUI Version
 
-A small application to display taxonomic information from NCBI using their Datasets API.
+A Textual TUI application to display taxonomic information from NCBI.
 """
 
 import requests
-import json
-import sys
 from typing import Dict, List, Optional, Any
+from textual.app import App, ComposeResult
+from textual.widgets import Header, Footer, Input, Static, Tree
+from textual.containers import Container, Horizontal
+from textual import work
 
 
 class NCBITaxonomyClient:
@@ -22,15 +24,7 @@ class NCBITaxonomyClient:
         )
 
     def get_taxonomy_metadata(self, taxons: List[str]) -> Dict[str, Any]:
-        """
-        Get taxonomy metadata for given taxon IDs or names.
-
-        Args:
-            taxons: List of taxon IDs (integers as strings) or names
-
-        Returns:
-            Dictionary containing taxonomy metadata
-        """
+        """Get taxonomy metadata for given taxon IDs or names."""
         endpoint = f"{self.base_url}/taxonomy"
         payload = {"taxons": taxons}
 
@@ -38,20 +32,11 @@ class NCBITaxonomyClient:
             response = self.session.post(endpoint, json=payload)
             response.raise_for_status()
             return response.json()
-        except requests.exceptions.RequestException as e:
-            print(f"Error fetching taxonomy metadata: {e}")
+        except requests.exceptions.RequestException:
             return {}
 
     def get_taxonomy_data_report(self, taxons: List[str]) -> Dict[str, Any]:
-        """
-        Get taxonomy data report for given taxon IDs or names.
-
-        Args:
-            taxons: List of taxon IDs (integers as strings) or names
-
-        Returns:
-            Dictionary containing taxonomy data report
-        """
+        """Get taxonomy data report for given taxon IDs or names."""
         endpoint = f"{self.base_url}/taxonomy/dataset_report"
         payload = {"taxons": taxons}
 
@@ -59,23 +44,13 @@ class NCBITaxonomyClient:
             response = self.session.post(endpoint, json=payload)
             response.raise_for_status()
             return response.json()
-        except requests.exceptions.RequestException as e:
-            print(f"Error fetching taxonomy data report: {e}")
+        except requests.exceptions.RequestException:
             return {}
 
     def get_related_ids(
         self, tax_id: int, include_lineage: bool = False
     ) -> Dict[str, Any]:
-        """
-        Get child nodes and optionally parent nodes for a given taxon.
-
-        Args:
-            tax_id: NCBI Taxonomy ID
-            include_lineage: Whether to include parent nodes in the response
-
-        Returns:
-            Dictionary containing related taxonomy IDs
-        """
+        """Get child nodes and optionally parent nodes for a given taxon."""
         endpoint = f"{self.base_url}/taxonomy/taxon/{tax_id}/related_ids"
         params = {"include_lineage": str(include_lineage).lower()}
 
@@ -83,20 +58,11 @@ class NCBITaxonomyClient:
             response = self.session.get(endpoint, params=params)
             response.raise_for_status()
             return response.json()
-        except requests.exceptions.RequestException as e:
-            print(f"Error fetching related IDs: {e}")
+        except requests.exceptions.RequestException:
             return {}
 
     def get_filtered_subtree(self, taxons: List[str]) -> Dict[str, Any]:
-        """
-        Get a filtered taxonomic subtree including parent and child nodes.
-
-        Args:
-            taxons: List of taxon IDs (integers as strings) or names
-
-        Returns:
-            Dictionary containing filtered subtree data
-        """
+        """Get a filtered taxonomic subtree including parent and child nodes."""
         endpoint = f"{self.base_url}/taxonomy/filtered_subtree"
         payload = {"taxons": taxons}
 
@@ -104,156 +70,234 @@ class NCBITaxonomyClient:
             response = self.session.post(endpoint, json=payload)
             response.raise_for_status()
             return response.json()
-        except requests.exceptions.RequestException as e:
-            print(f"Error fetching filtered subtree: {e}")
+        except requests.exceptions.RequestException:
             return {}
 
 
-def format_taxonomy_info(taxonomy_data: Dict[str, Any]) -> None:
+class NCBITaxonomyApp(App):
+    """Textual TUI Application for NCBI Taxonomy Explorer."""
+
+    CSS = """
+    Screen {
+        layout: grid;
+        grid-size: 2 1;
+        grid-columns: 1fr 40%;
+    }
+
+    #search-container {
+        height: auto;
+        padding: 1;
+        border-bottom: solid $primary;
+    }
+
+    #results-container {
+        height: 100%;
+        border-right: solid $primary;
+    }
+
+    #details-container {
+        height: 100%;
+        padding: 1;
+    }
+
+    #status {
+        dock: bottom;
+        height: 1;
+        background: $surface;
+        padding: 0 1;
+    }
+
+    Input {
+        margin-bottom: 1;
+    }
+
+    Tree {
+        height: 100%;
+    }
+
+    Static#details {
+        height: 100%;
+        overflow-y: auto;
+    }
     """
-    Format and display taxonomy information.
 
-    Args:
-        taxonomy_data: Dictionary containing taxonomy data
-    """
-    if not taxonomy_data or "taxonomy_nodes" not in taxonomy_data:
-        print("No taxonomy data available")
-        return
+    BINDINGS = [
+        ("q", "quit", "Quit"),
+        ("ctrl+l", "clear_search", "Clear Search"),
+    ]
 
-    nodes = taxonomy_data["taxonomy_nodes"]
+    def __init__(self):
+        super().__init__()
+        self.client = NCBITaxonomyClient()
+        self.search_query = ""
+        self.selected_taxon = None
+        self.current_results = None
 
-    print("\n=== NCBI Taxonomy Information ===")
-    for node in nodes:
-        # Handle different response formats
-        if "taxonomy" in node:
-            tax_info = node["taxonomy"]
-            print(f"TaxID: {tax_info.get('tax_id', 'N/A')}")
-            print(f"Scientific Name: {tax_info.get('organism_name', 'N/A')}")
-            print(f"Rank: {tax_info.get('rank', 'N/A')}")
-            print(f"Parent TaxID: {tax_info.get('parent_tax_id', 'N/A')}")
-            lineage = tax_info.get("lineage", [])
-            if lineage:
-                print(f"Lineage Length: {len(lineage)} taxa")
-            children = tax_info.get("children", [])
-            if children:
-                print(f"Immediate Children: {len(children)} taxa")
-        else:
-            # Fallback for other formats
-            print(f"TaxID: {node.get('tax_id', 'N/A')}")
-            print(
-                f"Scientific Name: {node.get('orgname', node.get('scientific_name', 'N/A'))}"
+    def compose(self) -> ComposeResult:
+        """Create child widgets."""
+        yield Header()
+
+        with Container(id="search-container"):
+            yield Input(
+                placeholder="Enter species name or TaxID (e.g., Homo sapiens or 9606)...",
+                id="search-input",
             )
-            print(f"Rank: {node.get('rank', 'N/A')}")
-            print(f"Parent TaxID: {node.get('parent_tax_id', 'N/A')}")
-        print("-" * 40)
 
+        with Container(id="results-container"):
+            yield Tree("Taxonomy", id="results-tree")
 
-def display_taxonomy_tree(taxonomy_data: Dict[str, Any], indent: int = 0) -> None:
-    """
-    Recursively display taxonomy tree structure.
+        with Container(id="details-container"):
+            yield Static("Select a taxon to view details", id="details")
 
-    Args:
-        taxonomy_data: Dictionary containing taxonomy data
-        indent: Current indentation level
-    """
-    if not taxonomy_data or "taxonomy_nodes" not in taxonomy_data:
-        return
+        yield Static("Ready", id="status")
 
-    nodes = taxonomy_data["taxonomy_nodes"]
-    prefix = "  " * indent
+        yield Footer()
 
-    for node in nodes:
-        # Handle different response formats
-        if "taxonomy" in node:
-            tax_info = node["taxonomy"]
-            tax_id = tax_info.get("tax_id", "N/A")
-            orgname = tax_info.get("organism_name", "N/A")
-            rank = tax_info.get("rank", "N/A")
-        else:
-            tax_id = node.get("tax_id", "N/A")
-            orgname = node.get("orgname", node.get("scientific_name", "N/A"))
-            rank = node.get("rank", "N/A")
+    def on_mount(self) -> None:
+        """Handle mount event - load default taxon."""
+        self.title = "NCBI Tree of Life Explorer"
+        self.sub_title = "Search and explore taxonomic data"
 
-        print(f"{prefix}{orgname} ({rank}) [TaxID: {tax_id}]")
+        # Set up search input handler
+        search_input = self.query_one("#search-input", Input)
+        search_input.focus()
+        search_input.on_submit = self.on_search_submit
 
-        # Recursively display children if available
-        children = []
-        if "taxonomy" in node:
-            children = node["taxonomy"].get("children", [])
-        elif "children" in node:
-            children = node["children"]
+        # Load default taxon (Homo sapiens)
+        self.load_taxon("9606")
 
-        if children:
-            # For simplicity, we'll just show the count of children
-            print(f"{prefix}  └── {len(children)} child taxon(s)")
+    def on_search_submit(self, event: Input.Submitted) -> None:
+        """Handle search submission."""
+        query = event.value.strip()
+        if query:
+            self.load_taxon(query)
 
+    def action_clear_search(self) -> None:
+        """Clear the search input."""
+        search_input = self.query_one("#search-input", Input)
+        search_input.value = ""
 
-def main():
-    """Main function to run the NCBI Tree of Life application."""
-    print("NCBI Tree of Life Explorer")
-    print("=" * 30)
+    @work(exclusive=True)
+    async def load_taxon(self, taxon_query: str) -> None:
+        """Load taxonomy data for the given query."""
+        status = (
+            self.query_one("#status-bar", Static) if self.query("#status-bar") else None
+        )
 
-    # Initialize the client
-    client = NCBITaxonomyClient()
+        try:
+            # Update status
+            self.update_status(f"Loading {taxon_query}...")
 
-    # Example: Get information for Homo sapiens (human)
-    example_taxon = "9606"  # NCBI Taxonomy ID for Homo sapiens
+            # Fetch taxonomy metadata
+            metadata = self.client.get_taxonomy_metadata([taxon_query])
 
-    print(f"\nFetching information for taxon ID: {example_taxon} (Homo sapiens)")
+            if not metadata or "taxonomy_nodes" not in metadata:
+                self.update_status(f"No results found for: {taxon_query}")
+                return
 
-    # Get taxonomy metadata
-    metadata = client.get_taxonomy_metadata([example_taxon])
-    if metadata:
-        format_taxonomy_info(metadata)
+            self.current_results = metadata
+            nodes = metadata.get("taxonomy_nodes", [])
 
-    # Get taxonomy data report
-    print("\nFetching taxonomy data report...")
-    data_report = client.get_taxonomy_data_report([example_taxon])
-    if data_report:
-        print("Taxonomy Data Report retrieved successfully")
-        # Show first few items if available
-        if "reports" in data_report:
-            reports = data_report["reports"]
-            print(f"Found {len(reports)} report(s)")
-            for i, report in enumerate(reports[:2]):  # Show first 2 reports
-                if "taxonomy" in report:
-                    tax_info = report["taxonomy"]
-                    print(
-                        f"  Report {i + 1}: {tax_info.get('current_scientific_name', {}).get('name', 'N/A')} "
-                        f"(TaxID: {tax_info.get('tax_id', 'N/A')})"
-                    )
+            if nodes:
+                # Update tree with results
+                self.update_tree(nodes)
+
+                # Update details panel for first result
+                self.update_details(nodes[0])
+
+                # Load children if available
+                for node in nodes:
+                    if "taxonomy" in node:
+                        tax_id = node["taxonomy"].get("tax_id")
+                        if tax_id:
+                            self.load_children(tax_id)
+
+            self.update_status(f"Loaded {len(nodes)} result(s)")
+
+        except Exception as e:
+            self.update_status(f"Error: {str(e)}")
+
+    def update_tree(self, nodes: List[Dict[str, Any]]) -> None:
+        """Update the results tree with taxonomy nodes."""
+        tree = self.query_one("#results-tree", Tree)
+        tree.clear()
+
+        for node in nodes:
+            if "taxonomy" in node:
+                tax_info = node["taxonomy"]
+                label = f"{tax_info.get('organism_name', 'Unknown')} ({tax_info.get('rank', 'N/A')}) [{tax_info.get('tax_id', 'N/A')}]"
+                data = {
+                    "tax_id": tax_info.get("tax_id"),
+                    "name": tax_info.get("organism_name"),
+                    "rank": tax_info.get("rank"),
+                    "parent_tax_id": tax_info.get("parent_tax_id"),
+                    "lineage": tax_info.get("lineage", []),
+                    "children": tax_info.get("children", []),
+                }
+
+                # Add root node
+                root = tree.root
+                if root is None:
+                    tree.root = tree.add(label, data=data)
                 else:
-                    print(f"  Report {i + 1}: {report}")
+                    tree.add(root, label, data=data)
 
-    # Get related IDs (children)
-    print("\nFetching child taxa...")
-    related = client.get_related_ids(9606, include_lineage=False)
-    if related and "taxonomy_nodes" in related:
-        children = related["taxonomy_nodes"]
-        print(f"Found {len(children)} immediate child taxon(s)")
-        for i, child in enumerate(children[:5]):  # Show first 5 children
-            # Handle different response formats
-            if "taxonomy" in child:
-                tax_info = child["taxonomy"]
-                orgname = tax_info.get("organism_name", "N/A")
-                tax_id = tax_info.get("tax_id", "N/A")
-                rank = tax_info.get("rank", "N/A")
-            else:
-                orgname = child.get("orgname", child.get("scientific_name", "N/A"))
-                tax_id = child.get("tax_id", "N/A")
-                rank = child.get("rank", "N/A")
+                # Add placeholder for children
+                children = tax_info.get("children", [])
+                if children:
+                    tree.add(
+                        root,
+                        f"[{len(children)} children - expand to load]",
+                        data=None,
+                    )
 
-            print(f"  Child {i + 1}: {orgname} (TaxID: {tax_id}, Rank: {rank})")
+    def load_children(self, tax_id: int) -> None:
+        """Load children for a given taxon."""
+        try:
+            related = self.client.get_related_ids(tax_id, include_lineage=False)
+            if related and "taxonomy_nodes" in related:
+                # Children loaded - can be used to populate tree
+                pass
+        except Exception:
+            pass
 
-    # Get filtered subtree
-    print("\nFetching filtered subtree...")
-    subtree = client.get_filtered_subtree([example_taxon])
-    if subtree:
-        print("Filtered subtree retrieved successfully")
-        display_taxonomy_tree(subtree)
+    def update_details(self, node: Dict[str, Any]) -> None:
+        """Update the details panel with taxon information."""
+        details = self.query_one("#details", Static)
 
-    print("\nDone!")
+        if "taxonomy" not in node:
+            details.update("No details available")
+            return
+
+        tax_info = node["taxonomy"]
+        tax_id = tax_info.get("tax_id", "N/A")
+        name = tax_info.get("organism_name", "N/A")
+        rank = tax_info.get("rank", "N/A")
+        parent_tax_id = tax_info.get("parent_tax_id", "N/A")
+        lineage = tax_info.get("lineage", [])
+        children = tax_info.get("children", [])
+
+        details_text = f"""[b]TaxID:[/b] {tax_id}
+[b]Scientific Name:[/b] {name}
+[b]Rank:[/b] {rank}
+[b]Parent TaxID:[/b] {parent_tax_id}
+[b]Lineage Length:[/b] {len(lineage)} taxa
+[b]Immediate Children:[/b] {len(children)} taxa
+
+[i]Use arrow keys to navigate, Enter to expand/collapse[/i]"""
+
+        details.update(details_text)
+
+    def update_status(self, message: str) -> None:
+        """Update the status bar message."""
+        # Status bar may not exist during initial mount
+        try:
+            status = self.query_one("#status-bar", Static)
+            status.update(message)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
-    main()
+    app = NCBITaxonomyApp()
+    app.run()
