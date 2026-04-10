@@ -32,4 +32,4 @@ def test_app_initial_state():
 
     app = NCBITaxonomyApp()
     assert app.search_query == ""
-    assert app.selected_taxon is None
+    assert app.selected_node is None
