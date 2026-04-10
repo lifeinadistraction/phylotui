@@ -8,8 +8,8 @@ A Textual TUI application to display taxonomic information from NCBI.
 import requests
 from typing import Dict, List, Optional, Any
 from textual.app import App, ComposeResult
-from textual.widgets import Header, Footer, Input, Static, Tree
-from textual.containers import Container, Horizontal
+from textual.widgets import Header, Footer, Input, Static, DataTable
+from textual.containers import Container
 from textual import work
 
 
@@ -111,7 +111,7 @@ class NCBITaxonomyApp(App):
         margin-bottom: 1;
     }
 
-    Tree {
+    DataTable {
         height: 100%;
     }
 
@@ -144,7 +144,7 @@ class NCBITaxonomyApp(App):
             )
 
         with Container(id="results-container"):
-            yield Tree("Taxonomy", id="results-tree")
+            yield DataTable(id="results-table")
 
         with Container(id="details-container"):
             yield Static("Select a taxon to view details", id="details")
@@ -158,15 +158,14 @@ class NCBITaxonomyApp(App):
         self.title = "NCBI Tree of Life Explorer"
         self.sub_title = "Search and explore taxonomic data"
 
-        # Set up search input handler
+        # Focus search input
         search_input = self.query_one("#search-input", Input)
         search_input.focus()
-        search_input.on_submit = self.on_search_submit
 
         # Load default taxon (Homo sapiens)
         self.load_taxon("9606")
 
-    def on_search_submit(self, event: Input.Submitted) -> None:
+    def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle search submission."""
         query = event.value.strip()
         if query:
@@ -180,76 +179,59 @@ class NCBITaxonomyApp(App):
     @work(exclusive=True)
     async def load_taxon(self, taxon_query: str) -> None:
         """Load taxonomy data for the given query."""
-        status = (
-            self.query_one("#status-bar", Static) if self.query("#status-bar") else None
-        )
-
         try:
-            # Update status
-            self.update_status(f"Loading {taxon_query}...")
+            self.call_next(self.update_status, f"Loading {taxon_query}...")
 
-            # Fetch taxonomy metadata
             metadata = self.client.get_taxonomy_metadata([taxon_query])
 
             if not metadata or "taxonomy_nodes" not in metadata:
-                self.update_status(f"No results found for: {taxon_query}")
+                self.call_next(
+                    self.update_status, f"No results found for: {taxon_query}"
+                )
                 return
 
             self.current_results = metadata
             nodes = metadata.get("taxonomy_nodes", [])
 
             if nodes:
-                # Update tree with results
-                self.update_tree(nodes)
+                self.call_next(self.update_tree, nodes)
+                self.call_next(self.update_details, nodes[0])
 
-                # Update details panel for first result
-                self.update_details(nodes[0])
-
-                # Load children if available
                 for node in nodes:
                     if "taxonomy" in node:
                         tax_id = node["taxonomy"].get("tax_id")
                         if tax_id:
                             self.load_children(tax_id)
 
-            self.update_status(f"Loaded {len(nodes)} result(s)")
+            self.call_next(self.update_status, f"Loaded {len(nodes)} result(s)")
 
         except Exception as e:
-            self.update_status(f"Error: {str(e)}")
+            self.call_next(self.update_status, f"Error: {str(e)}")
 
     def update_tree(self, nodes: List[Dict[str, Any]]) -> None:
-        """Update the results tree with taxonomy nodes."""
-        tree = self.query_one("#results-tree", Tree)
-        tree.clear()
+        """Update the results table with taxonomy nodes."""
+        table = self.query_one("#results-table", DataTable)
+
+        # Clear existing rows
+        table.clear()
+
+        # Set up columns if not already done
+        if not table.columns:
+            table.add_columns("Scientific Name", "Rank", "TaxID", "Children")
+
+        if not nodes:
+            return
 
         for node in nodes:
             if "taxonomy" in node:
                 tax_info = node["taxonomy"]
-                label = f"{tax_info.get('organism_name', 'Unknown')} ({tax_info.get('rank', 'N/A')}) [{tax_info.get('tax_id', 'N/A')}]"
-                data = {
-                    "tax_id": tax_info.get("tax_id"),
-                    "name": tax_info.get("organism_name"),
-                    "rank": tax_info.get("rank"),
-                    "parent_tax_id": tax_info.get("parent_tax_id"),
-                    "lineage": tax_info.get("lineage", []),
-                    "children": tax_info.get("children", []),
-                }
-
-                # Add root node
-                root = tree.root
-                if root is None:
-                    tree.root = tree.add(label, data=data)
-                else:
-                    tree.add(root, label, data=data)
-
-                # Add placeholder for children
+                name = tax_info.get("organism_name", "Unknown")
+                rank = tax_info.get("rank", "N/A")
+                tax_id = str(tax_info.get("tax_id", "N/A"))
                 children = tax_info.get("children", [])
-                if children:
-                    tree.add(
-                        root,
-                        f"[{len(children)} children - expand to load]",
-                        data=None,
-                    )
+                children_count = len(children) if children else 0
+
+                table.add_row(name, rank, tax_id, str(children_count))
 
     def load_children(self, tax_id: int) -> None:
         """Load children for a given taxon."""
@@ -290,9 +272,8 @@ class NCBITaxonomyApp(App):
 
     def update_status(self, message: str) -> None:
         """Update the status bar message."""
-        # Status bar may not exist during initial mount
         try:
-            status = self.query_one("#status-bar", Static)
+            status = self.query_one("#status", Static)
             status.update(message)
         except Exception:
             pass

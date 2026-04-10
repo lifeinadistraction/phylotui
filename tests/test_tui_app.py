@@ -19,7 +19,7 @@ def test_app_has_search_input():
 
 
 def test_app_has_results_tree():
-    """Test that app has a results tree widget."""
+    """Test that app has a results table widget."""
     from ncbi_tree import NCBITaxonomyApp
 
     app = NCBITaxonomyApp()
