@@ -31,11 +31,28 @@ uv sync
 ### Running
 
 ```bash
-# Run the application
+# Run the application in terminal
 uv run python ncbi_tree.py
 ```
 
 The app starts with Homo sapiens (TaxID: 9606) loaded by default.
+
+### Running in Browser
+
+```bash
+# Install web dependencies
+uv sync --extra web
+
+# Run in browser
+uv run python serve.py
+# Then visit http://localhost:8000
+```
+
+You can also use the CLI config with `textual-serve`:
+
+```bash
+uv run textual serve --config serve.toml
+```
 
 ### Running Tests
 
@@ -62,6 +79,8 @@ uv run pytest tests/ -v
 ```
 .
 ├── ncbi_tree.py      # Main TUI application
+├── serve.py          # Web server entry point (textual-serve)
+├── serve.toml        # Web server config
 ├── pyproject.toml    # Project configuration (uv)
 ├── README.md         # This file
 ├── AGENTS.md         # Development guidelines for AI assistants

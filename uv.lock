@@ -456,6 +456,11 @@ dependencies = [
     { name = "textual" },
 ]
 
+[package.optional-dependencies]
+web = [
+    { name = "textual-serve" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
@@ -468,7 +473,9 @@ dev = [
 requires-dist = [
     { name = "requests", specifier = ">=2.33.1" },
     { name = "textual", specifier = ">=8.2.3" },
+    { name = "textual-serve", marker = "extra == 'web'", specifier = ">=1.1.0" },
 ]
+provides-extras = ["web"]
 
 [package.metadata.requires-dev]
 dev = [

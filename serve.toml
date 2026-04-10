@@ -1,0 +1,4 @@
+[app.PhyloTUI]
+command = "uv run python ncbi_tree.py"
+slug = "phylotui"
+title = "PhyloTUI - NCBI Tree of Life"
