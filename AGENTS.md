@@ -18,12 +18,13 @@ PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Text
   - `WikipediaClient` - Fetches Wikipedia descriptions (async via threading)
   - `NCBITaxonomyClient` - NCBI Datasets API client
   - `NCBISearchClient` - NCBI ESearch API client for search disambiguation
+  - `WikidataClient` - Wikidata API client for fallback search
   - `TaxonomyMatch` - Dataclass for search results
   - `NCBITaxonomyApp` - Textual TUI application
 - `serve.py` - Web server entry point (textual-serve)
 - `serve.toml` - Web server config
 - `debug_api.py` - Utility script for examining API responses
-- `tests/` - Test suite (40 tests, all passing)
+- `tests/` - Test suite (43 tests, all passing)
 - `pyproject.toml` - Project configuration using uv
 
 ## Key Implementation Details
@@ -74,10 +75,12 @@ PhyloTUI is a TUI-based NCBI Tree of Life application using Python with the Text
 - `GET esearch.fcgi?db=taxonomy` - Search taxonomy (NCBI Entrez)
 - `GET esummary.fcgi?db=taxonomy` - Get taxonomy summaries
 - Wikipedia REST API `/page/summary/{title}`
+- Wikidata API `wbsearchentities` - Fallback search for common names
 
 ### Rate Limits
 - NCBI Datasets API: Rate limits visible in response headers (`X-RateLimit-Limit`)
 - NCBI ESearch: Standard Entrez rate limits (3 req/sec without API key)
+- Wikidata API: Standard Wikimedia rate limits
 - Wikipedia API: Requires User-Agent header
 
 ### LINEAGE_ORDER

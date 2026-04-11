@@ -41,7 +41,7 @@ class WikipediaClient:
         self.session.headers.update(
             {
                 "Accept": "application/json",
-                "User-Agent": "NCBITreeOfLife/1.0 (Python Textual App; https://github.com/example)",
+                "User-Agent": "PhyloTUI/1.0 (Python Textual App; https://github.com/lifeinadistraction/phylotui)",
             }
         )
 
@@ -74,6 +74,7 @@ class TaxonomyMatch:
     common_name: str
     rank: str
     division: str
+    source: str = "ncbi"
 
     @property
     def display_name(self) -> str:
@@ -81,6 +82,13 @@ class TaxonomyMatch:
         if self.common_name:
             return f"{self.scientific_name} ({self.common_name})"
         return self.scientific_name
+
+    @property
+    def source_label(self) -> str:
+        """Return label for the source of this match."""
+        if self.source == "wikidata":
+            return "[Wikidata]"
+        return ""
 
 
 class NCBISearchClient:
@@ -163,6 +171,129 @@ class NCBISearchClient:
             return matches
         except requests.exceptions.RequestException:
             return []
+
+
+class WikidataClient:
+    """Client for searching Wikidata for taxa by common name."""
+
+    SEARCH_URL = "https://www.wikidata.org/w/api.php"
+    ENTITY_URL = "https://www.wikidata.org/wiki/Special:EntityData/{id}.json"
+
+    def __init__(self):
+        self.session = requests.Session()
+        self.session.headers.update(
+            {
+                "User-Agent": "PhyloTUI/1.0 (Python Textual App; https://github.com/lifeinadistraction/phylotui)"
+            }
+        )
+
+    def search(self, query: str, max_results: int = 10) -> List[TaxonomyMatch]:
+        """Search Wikidata for taxa by name.
+
+        Args:
+            query: Search term (common name)
+            max_results: Maximum number of results to return
+
+        Returns:
+            List of TaxonomyMatch objects
+        """
+        if not query or len(query) < 2:
+            return []
+
+        params = {
+            "action": "wbsearchentities",
+            "search": query,
+            "language": "en",
+            "type": "item",
+            "limit": max_results,
+            "format": "json",
+        }
+
+        try:
+            response = self.session.get(self.SEARCH_URL, params=params, timeout=15)
+            response.raise_for_status()
+            data = response.json()
+
+            search_results = data.get("search", [])
+            if not search_results:
+                return []
+
+            matches = []
+            for result in search_results[:max_results]:
+                entity_id = result.get("id")
+                if not entity_id:
+                    continue
+
+                taxon_info = self._get_taxon_info(entity_id)
+                if taxon_info:
+                    matches.append(taxon_info)
+
+            return matches
+        except requests.exceptions.RequestException:
+            return []
+
+    def _get_taxon_info(self, entity_id: str) -> Optional[TaxonomyMatch]:
+        """Get taxon information from a Wikidata entity.
+
+        Args:
+            entity_id: Wikidata entity ID (e.g., Q7372)
+
+        Returns:
+            TaxonomyMatch if the entity is a taxon, None otherwise
+        """
+        try:
+            url = self.ENTITY_URL.format(id=entity_id)
+            response = self.session.get(url, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+
+            entity = data.get("entities", {}).get(entity_id, {})
+            claims = entity.get("claims", {})
+
+            instance_of = self._get_property_values(claims, "P31")
+            if "Q16521" not in instance_of and "Q7432" not in instance_of:
+                return None
+
+            taxon_name = self._get_first_property_value(claims, "P225")
+            if not taxon_name:
+                return None
+
+            taxon_common = self._get_first_property_value(claims, "P1843")
+
+            entity_label = entity.get("labels", {}).get("en", {}).get("value", "")
+            description = entity.get("descriptions", {}).get("en", {}).get("value", "")
+
+            display_common = taxon_common or entity_label or description
+
+            return TaxonomyMatch(
+                tax_id=0,
+                scientific_name=taxon_name,
+                common_name=display_common,
+                rank="",
+                division="",
+                source="wikidata",
+            )
+        except requests.exceptions.RequestException:
+            return None
+
+    def _get_property_values(self, claims: Dict, prop: str) -> List[str]:
+        """Get all values for a property."""
+        values = []
+        if prop in claims:
+            for claim in claims[prop]:
+                snak = claim.get("mainsnak", {})
+                dv = snak.get("datavalue", {})
+                val = dv.get("value", {})
+                if isinstance(val, dict) and "id" in val:
+                    values.append(val["id"])
+                elif isinstance(val, str):
+                    values.append(val)
+        return values
+
+    def _get_first_property_value(self, claims: Dict, prop: str) -> Optional[str]:
+        """Get the first value for a property."""
+        values = self._get_property_values(claims, prop)
+        return values[0] if values else None
 
 
 class NCBITaxonomyClient:
@@ -320,6 +451,7 @@ class NCBITaxonomyApp(App):
         super().__init__()
         self.client = NCBITaxonomyClient()
         self.search_client = NCBISearchClient()
+        self.wikidata_client = WikidataClient()
         self.wikipedia_client = WikipediaClient()
         self.search_query = ""
         self.selected_node = None
@@ -328,6 +460,7 @@ class NCBITaxonomyApp(App):
         self.pending_description = None
         self.search_matches: List[TaxonomyMatch] = []
         self.awaiting_selection = False
+        self.common_names: Dict[int, str] = {}
 
     def compose(self) -> ComposeResult:
         """Create child widgets."""
@@ -373,10 +506,11 @@ class NCBITaxonomyApp(App):
 
         resolved = self.client.resolve_common_name(query)
         if resolved != query:
-            self.load_taxon(resolved)
+            self.update_status(f"Resolved '{query}' to '{resolved}'...")
+            self.load_taxon(resolved, common_name=query)
             return
 
-        self.update_status(f"Searching for '{query}'...")
+        self.update_status(f"Searching NCBI for '{query}'...")
         self.search_taxonomy(query)
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -389,12 +523,41 @@ class NCBITaxonomyApp(App):
 
         def fetch():
             matches = self.search_client.search(query)
-            self.call_next(self.on_search_results, query, matches)
+            self.call_next(self.on_ncbi_search_results, query, matches)
 
         thread = threading.Thread(target=fetch, daemon=True)
         thread.start()
 
-    def on_search_results(self, query: str, matches: List[TaxonomyMatch]) -> None:
+    def search_wikidata(self, query: str) -> None:
+        """Search Wikidata as fallback (runs in thread to avoid blocking)."""
+        import threading
+
+        def fetch():
+            matches = self.wikidata_client.search(query)
+            self.call_next(self._on_wikidata_results, query, matches)
+
+        thread = threading.Thread(target=fetch, daemon=True)
+        thread.start()
+
+    def _on_wikidata_results(self, query: str, matches: List[TaxonomyMatch]) -> None:
+        """Handle Wikidata search results."""
+        self.on_search_results(query, matches, "wikidata")
+
+    def on_ncbi_search_results(self, query: str, matches: List[TaxonomyMatch]) -> None:
+        """Handle NCBI search results."""
+        input_widget = self.query_one("#search-input", Input)
+        if input_widget.value.strip() != query:
+            return
+
+        if matches:
+            self.on_search_results(query, matches, "ncbi")
+        else:
+            self.update_status(f"No NCBI results. Searching Wikidata for '{query}'...")
+            self.search_wikidata(query)
+
+    def on_search_results(
+        self, query: str, matches: List[TaxonomyMatch], source: str = "ncbi"
+    ) -> None:
         """Handle search results."""
         input_widget = self.query_one("#search-input", Input)
         if input_widget.value.strip() != query:
@@ -428,7 +591,12 @@ class NCBITaxonomyApp(App):
         for i, match in enumerate(matches):
             common = f" ({match.common_name})" if match.common_name else ""
             rank = f"[dim][{match.rank}][/dim]" if match.rank else ""
-            label = f"{match.scientific_name}{common} {rank}"
+            source = (
+                f"[yellow]{match.source_label}[/yellow]"
+                if match.source == "wikidata"
+                else ""
+            )
+            label = f"{match.scientific_name}{common} {rank} {source}"
             list_view.append(ListItem(Static(label), id=f"match-{i}"))
 
         list_view.focus()
@@ -472,7 +640,11 @@ class NCBITaxonomyApp(App):
         input_widget.value = ""
 
         self.update_status(f"Loading {match.display_name}...")
-        self.load_taxon(str(match.tax_id))
+        if match.tax_id > 0:
+            self.load_taxon(str(match.tax_id))
+        else:
+            common = match.common_name if match.source == "wikidata" else ""
+            self.load_taxon(match.scientific_name, common_name=common)
 
     def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         """Handle tree node selection."""
@@ -496,7 +668,7 @@ class NCBITaxonomyApp(App):
             pass
 
     @work(exclusive=True)
-    async def load_taxon(self, taxon_query: str) -> None:
+    async def load_taxon(self, taxon_query: str, common_name: str = "") -> None:
         """Load taxonomy data for the given query."""
         try:
             self.update_status(f"Loading {taxon_query}...")
@@ -521,6 +693,8 @@ class NCBITaxonomyApp(App):
                     for s in self.loaded_species
                 ):
                     self.loaded_species.append(report)
+                    if common_name:
+                        self.common_names[tax_id] = common_name
 
             self.build_unified_tree()
             self.expand_all_nodes()
@@ -549,6 +723,7 @@ class NCBITaxonomyApp(App):
         """Reset the tree to initial state."""
         self.loaded_species = []
         self.tree_nodes = {}
+        self.common_names = {}
         self.selected_node = None
         tree = self.query_one("#results-tree", Tree)
         tree.clear()
@@ -623,7 +798,11 @@ class NCBITaxonomyApp(App):
                     parent_node = self.tree_nodes[node_key]
                 else:
                     if is_species:
-                        label = f"[bold green]●[/bold green] {name}"
+                        common = self.common_names.get(tax_id, "")
+                        if common:
+                            label = f"[bold green]●[/bold green] {name} ({common})"
+                        else:
+                            label = f"[bold green]●[/bold green] {name}"
                     else:
                         label = f"○ {name}"
 

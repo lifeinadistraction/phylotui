@@ -7,6 +7,7 @@ A TUI application to explore the tree of life, built with [Textual](https://text
 ## Features
 
 - **Search by name or TaxID**: Search for species using common names ("human", "e.coli", "mouse") or scientific names
+- **Smart search disambiguation**: When multiple matches are found, select from a list; searches NCBI first, then Wikidata for fallback
 - **Unified phylogenetic tree**: Visualize shared ancestry with species as leaves converging at common ancestors
 - **Multi-species comparison**: Add multiple species to compare their evolutionary relationships
 - **Detail panel**: View TaxID, rank, common name, and lineage for any selected node
